@@ -6,6 +6,16 @@
 
 ## [未发布]
 
+## [1.0.3] - 2026-12-06
+
+### 变更
+
+- 参照 `dsh-wallpaper-bg` 补齐发版工具链：新增 `scripts/release.ps1`（版本校验、CHANGELOG 校验、版本号改写、提交、打标签、推送，支持 DryRun / Resume / LocalPublish）。
+- tag 触发的 `release.yml` 现在从 CHANGELOG 提取发布说明、校验版本条目，并为 GitHub Release 附带 npm tarball；Release 已存在时会补传附件。
+- 新增 `publish-github-packages.yml`：Release 发布后把包镜像为 `@nishuoyang/workbench-ecs` 到 GitHub Packages，使仓库 Packages 区块列出本包。
+- npm 免 token 的 trusted publishing 入口迁至 `nishuoyang/dsh-workbench-ecs` 的 `publish-npm.yml`，包内容仍来自本仓库。
+- `package.json` 的发布文件列表加入 `CHANGELOG.md`；README 徽章调整为 CI / npm / GitHub Release / License。
+
 ## [1.0.2] - 2026-11-14
 
 ### 修复

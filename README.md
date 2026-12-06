@@ -1,6 +1,6 @@
 # workbench-ecs
 
-> v1.0.2 · MIT License
+> v1.0.3 · MIT License
 
 [![CI](https://github.com/nishuoyang/workbench-ecs/actions/workflows/ci.yml/badge.svg)](https://github.com/nishuoyang/workbench-ecs/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/workbench-ecs?label=npm&color=cb3837)](https://www.npmjs.com/package/workbench-ecs)
