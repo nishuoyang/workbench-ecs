@@ -10,6 +10,14 @@ on:
   push:
     tags:
       - 'v*'
+  # 手动补跑：已打 tag 但 Release 未创建时，用这个入口补建 Release。
+  # npm 已发布会自动跳过，不会重复 publish。
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 要补建 Release 的标签（如 v1.0.3）
+        required: true
+        type: string
 
 permissions:
   contents: write   # 创建 GitHub Release
@@ -26,6 +34,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
 
@@ -39,15 +48,19 @@ jobs:
       - name: tag 与 package.json 版本一致性
         id: version
         shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME#v}"
+          tag_name="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          version="${tag_name#v}"
           pkg="$(node -p "require('./package.json').version")"
-          echo "tag=${GITHUB_REF_NAME}  package.json=${pkg}"
-          if [ "$tag" != "$pkg" ]; then
-            echo "::error::tag $tag 与 package.json version $pkg 不一致"
+          echo "tag=${tag_name}  package.json=${pkg}"
+          if [ "$version" != "$pkg" ]; then
+            echo "::error::tag $version 与 package.json version $pkg 不一致"
             exit 1
           fi
+          echo "tag=$tag_name" >> "$GITHUB_OUTPUT"
           echo "version=$pkg" >> "$GITHUB_OUTPUT"
 
       - name: CHANGELOG 必须有对应版本条目
@@ -94,7 +107,24 @@ jobs:
             exit 1
           fi
 
+      # 幂等：手动补跑时 npm 上可能已有该版本，直接跳过 publish。
+      - name: 检查 npm 是否已发布
+        id: npm_check
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          if npm view "workbench-ecs@${VERSION}" version 2>/dev/null | grep -qx "$VERSION"; then
+            echo "already=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::npm 上已有 workbench-ecs@${VERSION}，跳过 publish（补跑 Release）"
+          else
+            echo "already=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::npm 上还没有 workbench-ecs@${VERSION}，将执行 publish"
+          fi
+
       - name: npm publish
+        if: steps.npm_check.outputs.already == 'false'
         run: npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -102,21 +132,22 @@ jobs:
       # npm 12 默认分阶段发布：publish 返回成功时版本可能仍在暂存队列，
       # 需人工 2FA 批准才会公开。这一步确认真的上架，避免 CI 假绿。
       - name: 等待版本真正上架
+        if: steps.npm_check.outputs.already == 'false'
         shell: bash
         env:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           set -euo pipefail
-          for i in $(seq 1 12); do
+          for i in $(seq 1 20); do
             live="$(npm view "workbench-ecs@${VERSION}" version 2>/dev/null || true)"
             if [ "$live" = "$VERSION" ]; then
               echo "已上架: workbench-ecs@${VERSION}"
               exit 0
             fi
-            echo "第 ${i}/12 次: 尚未公开(可能进入暂存队列), 30s 后重试"
+            echo "第 ${i}/20 次: 尚未公开(可能进入暂存队列), 30s 后重试"
             sleep 30
           done
-          echo "::error::6 分钟内未公开。npm 12 默认分阶段发布，请人工批准: npm login && npm stage list && npm stage approve <stage-id>，或在 npmjs.com 的 Staged Packages 页面批准"
+          echo "::error::10 分钟内未公开。npm 12 默认分阶段发布，请人工批准: npm login && npm stage list && npm stage approve <stage-id>，或在 npmjs.com 的 Staged Packages 页面批准"
           exit 1
 
   github-release:
@@ -162,15 +193,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.verify.outputs.version }}
+          TAG_NAME: ${{ needs.verify.outputs.tag }}
         run: |
           set -euo pipefail
           tarball="$RUNNER_TEMP/workbench-ecs-$VERSION.tgz"
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME 已存在，补传附件"
-            gh release upload "$GITHUB_REF_NAME" "$tarball" --clobber
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            echo "Release $TAG_NAME 已存在，补传附件"
+            gh release upload "$TAG_NAME" "$tarball" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" \
-              --title "$GITHUB_REF_NAME — workbench-ecs" \
+            gh release create "$TAG_NAME" \
+              --title "$TAG_NAME — workbench-ecs" \
               --notes-file "$RUNNER_TEMP/notes.md" \
               --verify-tag \
               "$tarball"
