@@ -1,7 +1,10 @@
 name: Release
 
-# 打 tag 即发布：git tag v1.0.0 && git push origin v1.0.0
+# 打 tag 即发布：git tag v1.0.3 && git push origin v1.0.3
+# 推荐用 .\scripts\release.ps1 -Version x.y.z 完成版本改写、提交、打标签与推送。
 # 版本号必须与 package.json 的 version 一致，否则在 verify 阶段就拦下。
+# 本工作流负责：校验 → npm publish → 等待真正上架 → 创建 GitHub Release（附 tarball）。
+# Release 发布后会自动触发 publish-github-packages.yml 镜像到 GitHub Packages。
 
 on:
   push:
@@ -46,6 +49,22 @@ jobs:
             exit 1
           fi
           echo "version=$pkg" >> "$GITHUB_OUTPUT"
+
+      - name: CHANGELOG 必须有对应版本条目
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ ! -f CHANGELOG.md ]; then
+            echo "::error::缺少 CHANGELOG.md"
+            exit 1
+          fi
+          if ! grep -qE "^## \[${VERSION}\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md 缺少 [$VERSION] 条目"
+            exit 1
+          fi
+          echo "CHANGELOG.md 有 [$VERSION] 条目"
 
       - name: 打包预检（只打印内容，不发布）
         run: npm pack --dry-run
@@ -110,17 +129,49 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: gh release create
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 从 CHANGELOG 提取发布说明并打包附件
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          awk -v ver="$VERSION" '
+            $0 ~ "^## \\[" ver "\\]" { inside=1; next }
+            inside && /^## \[/ { exit }
+            inside { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if [ ! -s "$RUNNER_TEMP/notes.md" ]; then
+            echo "::error::CHANGELOG.md 的 [$VERSION] 条目为空"
+            exit 1
+          fi
+          {
+            printf '\n## 安装\n\n```bash\nnpm install workbench-ecs\n```\n'
+            printf '\n完整变更见 [CHANGELOG.md](https://github.com/nishuoyang/workbench-ecs/blob/main/CHANGELOG.md)。\n'
+          } >> "$RUNNER_TEMP/notes.md"
+          npm pack --pack-destination "$RUNNER_TEMP"
+          test -f "$RUNNER_TEMP/workbench-ecs-$VERSION.tgz"
+          echo "notes:"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: gh release create（幂等，已存在则补传附件）
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.verify.outputs.version }}
         run: |
           set -euo pipefail
+          tarball="$RUNNER_TEMP/workbench-ecs-$VERSION.tgz"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME 已存在，跳过"
+            echo "Release $GITHUB_REF_NAME 已存在，补传附件"
+            gh release upload "$GITHUB_REF_NAME" "$tarball" --clobber
           else
             gh release create "$GITHUB_REF_NAME" \
-              --title "$GITHUB_REF_NAME" \
-              --generate-notes \
-              --verify-tag
+              --title "$GITHUB_REF_NAME — workbench-ecs" \
+              --notes-file "$RUNNER_TEMP/notes.md" \
+              --verify-tag \
+              "$tarball"
           fi

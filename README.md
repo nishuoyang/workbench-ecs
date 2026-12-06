@@ -1,6 +1,12 @@
 # workbench-ecs
 
+> v1.0.2 · MIT License
+
 [![CI](https://github.com/nishuoyang/workbench-ecs/actions/workflows/ci.yml/badge.svg)](https://github.com/nishuoyang/workbench-ecs/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/workbench-ecs?label=npm&color=cb3837)](https://www.npmjs.com/package/workbench-ecs)
+[![npm downloads](https://img.shields.io/npm/dm/workbench-ecs?label=downloads)](https://www.npmjs.com/package/workbench-ecs)
+[![GitHub release](https://img.shields.io/github/v/release/nishuoyang/workbench-ecs?label=release)](https://github.com/nishuoyang/workbench-ecs/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 把 **dsh-workbench-ecs**（DeepSeek Harness 的阿里云 ECS 插件，v0.9.0）移植为 WorkBuddy 的 MCP 服务器。
 
@@ -15,13 +21,21 @@
 workbench-ecs/
 ├── src/
 │   └── server.mjs          # MCP 服务器入口（唯一代码文件，零依赖）
-├── scripts/
-│   └── smoke.mjs           # 冒烟测试：initialize + tools/list 握手校验
 ├── config/
 │   └── mcp.example.json    # 连接器配置片段（粘贴进 ~/.workbuddy/mcp.json）
 ├── docs/
-│   └── MIGRATION.md        # 迁移记录（来源、变更、验证）
+│   ├── MIGRATION.md        # 迁移记录（来源、变更、验证）
+│   └── releasing.md        # 发布流程、工作流与 npm / GitHub Packages 关联说明
+├── scripts/
+│   ├── smoke.mjs           # 冒烟测试：initialize + tools/list 握手校验
+│   └── release.ps1         # 一键发版：版本校验 → 提交 → 打标签 → 推送 → CI 发布
+├── .github/workflows/
+│   ├── ci.yml              # 跨平台 + 多 Node 版本冒烟测试
+│   ├── release.yml         # tag 触发：npm publish + GitHub Release（附 tarball）
+│   └── publish-github-packages.yml  # Release 后镜像到 GitHub Packages
 ├── package.json            # 依赖声明（无运行时依赖）+ scripts
+├── CHANGELOG.md            # 用户可见变更记录，Release 说明取自这里
+├── LICENSE
 ├── .gitignore
 └── README.md
 ```
@@ -82,13 +96,20 @@ npm test                 # 冒烟测试：握手 + 8 个工具清单校验
 
 ## 发布（维护者）
 
-```bash
-git tag v1.0.1 && git push origin v1.0.1
+参照 [dsh-wallpaper-bg](https://github.com/nishuoyang/dsh-wallpaper-bg) 的发布方式，发版前先把 `CHANGELOG.md` 的 `## [未发布]` 改成 `## [x.y.z] - YYYY-MM-DD`，然后一键发布：
+
+```powershell
+.\scripts\release.ps1 -DryRun            # 预演：只检查，不改文件
+.\scripts\release.ps1 -Version 1.0.3     # 改版本号 + 提交 + 打标签 + 推送
 ```
 
-打 tag 触发 `.github/workflows/release.yml`：测试与版本一致性校验 → `npm publish --provenance` → 确认版本真正上架 → 创建 GitHub Release。tag 必须与 `package.json` 的 `version` 一致，否则在第一步就被拦下。
+默认由 CI 接手：打 tag 触发 `.github/workflows/release.yml`，依次做测试与版本一致性校验、`npm publish --provenance`、确认版本真正上架、**创建 GitHub Release**（说明取自 `CHANGELOG.md`，并附 npm tarball）。Release 发布后再由 `publish-github-packages.yml` 把包镜像到仓库右侧的 **Packages**，名称为 `@nishuoyang/workbench-ecs`，与 npmjs 主包 `workbench-ecs` 共用同一版本号与仓库地址。
+
+也可以手动打 tag：`git tag v1.0.3 && git push origin v1.0.3`。tag 必须与 `package.json` 的 `version` 一致。
 
 **npm 12 默认分阶段发布**：`npm publish` 之后版本可能先进暂存队列，registry 上只出现 `0.0.0-stage` 占位（描述为 "Temporary package placeholder for staged publishing"），真实的 `latest` 要等放行才指向新版本。工作流会轮询最多 6 分钟；仍未公开则失败，并提示用 `npm stage list` + `npm stage approve` 人工批准（需 2FA）。
+
+完整的脚本参数、OIDC trusted publishing 配置与故障排查见 [docs/releasing.md](docs/releasing.md)。
 
 ## 手动测试（协议层）
 
